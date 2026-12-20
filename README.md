@@ -167,4 +167,6 @@ Written down so the trade-offs are clear:
 **Laith Bastoni** · B.Sc. Electrical Engineering ·
 [laithbastoni.com](https://www.laithbastoni.com) · [LinkedIn](https://www.linkedin.com/in/laith-bastoni-76513824b)
 
+The firmware was written by hand by Laith Bastoni. Repository organised and documented with the help of Claude Code.
+
 [MIT License](LICENSE)
