@@ -2,15 +2,13 @@
 #include <LiquidCrystal_I2C.h>
 #include <DHT.h>
 #include <WiFi.h>
-#include <esp_wifi.h>
-#include <esp_sleep.h>
 
 // ===== LCD Setup =====
-// Try both addresses - many LCD displays use 0x27 instead of 0x3F
-LiquidCrystal_I2C lcd(0x27, 16, 2);  // First try with 0x27 address
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+bool lcd_found = false;
 
 // ===== DHT Setup =====
-#define DHTPIN 4         // GPIO where DHT22 is connected
+#define DHTPIN 4
 #define DHTTYPE DHT22
 DHT dht(DHTPIN, DHTTYPE);
 
@@ -21,277 +19,197 @@ const char* ssid = WIFI_SSID;
 const char* password = WIFI_PASSWORD;
 WiFiServer server(80);
 
-// ===== I2C Pins for ESP32 =====
-#define SDA_PIN 23       // Using GPIO 23 for SDA as requested
+// ===== I2C Pins =====
+#define SDA_PIN 23
 #define SCL_PIN 22
 
-// ===== Sleep Parameters =====
-#define SLEEP_DURATION 10       // Sleep time in seconds between readings
-#define SERVER_TIMEOUT 5000     // Time to wait for clients in milliseconds
-
-bool lcd_found = false;  // Flag to track if LCD is detected
-unsigned long serverStartTime = 0;
+// ===== Global Sensor Data =====
+float latestTemp = 0;
+float latestHum = 0;
 
 void setup() {
-  // Start Serial
   Serial.begin(115200);
-  delay(1000);  // Give the serial connection time to start up
-  Serial.println("\n\nESP32 Weather Station Starting...");
-  
-  // Start I2C with custom pins
+  delay(1000);
+  Serial.println("🌦 ESP32 Weather Station Starting...");
+
+  // I2C Init
   Wire.begin(SDA_PIN, SCL_PIN);
-  
-  // Try a lower speed for I2C which can help with longer wires or interference
-  Wire.setClock(100000); // Set to 100kHz standard speed
-  
-  // Scan I2C addresses to find the LCD
-  Serial.println("Scanning I2C addresses...");
-  byte error, address;
-  int deviceCount = 0;
-  
-  for(address = 1; address < 127; address++) {
+  Wire.setClock(100000);
+
+  // Scan I2C addresses
+  for (byte address = 1; address < 127; address++) {
     Wire.beginTransmission(address);
-    error = Wire.endTransmission();
-    
-    if(error == 0) {
-      Serial.print("I2C device found at address 0x");
-      if(address < 16) Serial.print("0");
-      Serial.print(address, HEX);
-      Serial.println();
-      
-      deviceCount++;
-      
-      if(address == 0x27 || address == 0x3F) {
-        lcd_found = true;
-        // Update the LCD address
+    if (Wire.endTransmission() == 0) {
+      if (address == 0x27 || address == 0x3F) {
         lcd = LiquidCrystal_I2C(address, 16, 2);
-        Serial.print("LCD found at address 0x");
+        lcd_found = true;
+        Serial.print("✅ LCD found at 0x");
         Serial.println(address, HEX);
+        break;
       }
     }
   }
-  
-  if(deviceCount == 0) {
-    Serial.println("No I2C devices found - check your wiring!");
-  } else {
-    Serial.print("Found ");
-    Serial.print(deviceCount);
-    Serial.println(" device(s)");
-  }
 
-  // Initialize LCD if found
-  if(lcd_found) {
-    // Initialize LCD with explicit reset sequence
-    Wire.beginTransmission(0x27);  // Use the address found by the scanner
-    Wire.write(0x00);  // Send a reset command to the LCD controller
-    Wire.endTransmission();
-    delay(100);
-    
-    lcd.init();  // Use init() instead of begin()
-    delay(100);  // Give LCD time to initialize
-    
-    // Test LCD backlight and display
+  if (lcd_found) {
+    lcd.init();
     lcd.backlight();
     lcd.clear();
-    
-    // Print a test message to verify display is working
     lcd.setCursor(0, 0);
-    lcd.print("LCD Test");
-    lcd.setCursor(0, 1);
-    lcd.print("Hello World!");
-    
-    // Debug message
-    Serial.println("LCD initialized - test message displayed");
-    
-    // Wait 3 seconds to see if test message appears
-    delay(3000);
-    
-    lcd.clear();
-    lcd.setCursor(0, 0);
-    lcd.print("Connecting WiFi");
-  } else {
-    Serial.println("LCD not found! Running without display.");
+    lcd.print("LCD Ready");
   }
 
-  // Start DHT
+  // Init DHT sensor
   dht.begin();
-  Serial.println("DHT sensor initialized");
 
-  // Connect Wi-Fi
-  connectWiFi();
-
-  server.begin();
-  Serial.println("Web server started");
-  serverStartTime = millis();
-}
-
-void connectWiFi() {
-  Serial.print("Connecting to WiFi ");
-  Serial.println(ssid);
-  
-  WiFi.mode(WIFI_STA); // Set WiFi to station mode explicitly
-  WiFi.disconnect();   // Disconnect from any previous connections
-  delay(100);
-  
+  // Connect WiFi
   WiFi.begin(ssid, password);
-  int wifiAttempts = 0;
-  while (WiFi.status() != WL_CONNECTED && wifiAttempts < 30) { // Increased timeout
-    delay(1000);      // Longer delay between attempts
+  Serial.print("Connecting to WiFi");
+  int tries = 0;
+  while (WiFi.status() != WL_CONNECTED && tries < 20) {
+    delay(500);
     Serial.print(".");
-    wifiAttempts++;
+    tries++;
   }
+  Serial.println();
 
-  // Check if connected
-  if(WiFi.status() == WL_CONNECTED) {
-    Serial.println("\nWiFi connected");
-    Serial.print("IP address: ");
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("✅ WiFi connected. IP: ");
     Serial.println(WiFi.localIP());
-    
-    if(lcd_found) {
+
+    if (lcd_found) {
       lcd.clear();
       lcd.setCursor(0, 0);
-      lcd.print("WiFi Connected");
+      lcd.print("WiFi OK");
       lcd.setCursor(0, 1);
       lcd.print(WiFi.localIP());
     }
   } else {
-    Serial.println("\nWiFi connection failed");
-    if(lcd_found) {
+    Serial.println("❌ WiFi failed.");
+    if (lcd_found) {
       lcd.clear();
       lcd.setCursor(0, 0);
       lcd.print("WiFi Failed");
     }
   }
-  delay(2000);
+
+  server.begin();
 }
 
 void loop() {
-  float temperature = dht.readTemperature();
-  float humidity = dht.readHumidity();
+  static unsigned long lastReadTime = 0;
+  unsigned long now = millis();
 
-  // Check if sensor read failed
-  if (isnan(temperature) || isnan(humidity)) {
-    Serial.println("Failed to read from DHT sensor");
-    if(lcd_found) {
-      lcd.setCursor(0, 1);
-      lcd.print("Sensor Error     ");
+  // Read sensor every 5s
+  if (now - lastReadTime >= 5000) {
+    lastReadTime = now;
+
+    float temp = dht.readTemperature();
+    float hum = dht.readHumidity();
+
+    if (!isnan(temp) && !isnan(hum)) {
+      latestTemp = temp;
+      latestHum = hum;
+
+      // ===== LCD update =====
+      if (lcd_found) {
+        lcd.clear();
+        lcd.setCursor(0, 0);
+        lcd.print("T:");
+        lcd.print(temp, 1);
+        lcd.write(223); // degree symbol
+        lcd.print("C");
+
+        lcd.setCursor(0, 1);
+        lcd.print("H:");
+        lcd.print(hum, 1);
+        lcd.print("%");
+      }
+
+      // ===== Serial Monitor =====
+      Serial.print("🌡 ");
+      Serial.print(temp, 1);
+      Serial.print(" °C  |  💧 ");
+      Serial.print(hum, 1);
+      Serial.println(" %");
+
+      // ===== Serial Plotter =====
+      Serial.print("Temperature:");
+      Serial.print(temp);
+      Serial.print(" Humidity:");
+      Serial.println(hum);
+    } else {
+      Serial.println("❌ DHT Sensor Error");
     }
-    delay(2000);
-    return;
   }
 
-  // Print to Serial
-  Serial.print("Temp: ");
-  Serial.print(temperature);
-  Serial.print("°C, Humidity: ");
-  Serial.print(humidity);
-  Serial.println("%");
-
-  // Print to LCD if available
-  if(lcd_found) {
-    lcd.clear();
-    lcd.setCursor(0, 0);
-    lcd.print("T:");
-    lcd.print(temperature, 1);
-    lcd.write(223); // degree symbol
-    lcd.print("C");
-
-    lcd.setCursor(0, 1);
-    lcd.print("H:");
-    lcd.print(humidity, 1);
-    lcd.print("%");
-  }
-
-  // Handle web clients for a set period
-  unsigned long startTime = millis();
-  while (millis() - startTime < SERVER_TIMEOUT) {
-    serveWebClients(temperature, humidity);
-    delay(100);  // Short delay to prevent CPU hogging
-  }
-
-  // Prepare for sleep
-  Serial.println("Preparing for light sleep...");
-  
-  // Turn off LCD backlight to save power
-  if(lcd_found) {
-    lcd.noBacklight();
-  }
-
-  // Put WiFi into sleep mode to save power
-  Serial.println("Setting WiFi to sleep mode");
-  esp_wifi_stop();
-  
-  // Configure light sleep
-  Serial.printf("Entering light sleep for %d seconds\n", SLEEP_DURATION);
-  esp_sleep_enable_timer_wakeup(SLEEP_DURATION * 1000000ULL);
-  
-  // Actually go to sleep
-  esp_light_sleep_start();
-  
-  // Code resumes here after waking up
-  Serial.println("Waking up from light sleep");
-  
-  // Turn LCD backlight back on
-  if(lcd_found) {
-    lcd.backlight();
-  }
-  
-  // Reconnect WiFi after sleep
-  WiFi.mode(WIFI_STA);
-  esp_wifi_start();
-  
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("WiFi disconnected after sleep, reconnecting...");
-    connectWiFi();
-  } else {
-    Serial.println("WiFi connection maintained");
-  }
+  serveWebClients(latestTemp, latestHum);
 }
 
 void serveWebClients(float temperature, float humidity) {
   WiFiClient client = server.available();
-  if (client) {
-    Serial.println("New Client");
-    String request = client.readStringUntil('\r');
-    client.flush();
+  if (!client) return;
 
+  String request = client.readStringUntil('\r');
+  client.flush();
+
+  // ✅ JSON endpoint at /data
+  if (request.indexOf("GET /data") != -1) {
     client.println("HTTP/1.1 200 OK");
-    client.println("Content-Type: text/html");
-    client.println("Connection: close");  // Added to properly close connection
+    client.println("Content-Type: application/json");
+    client.println("Connection: close");
     client.println();
-    
-    // Create a more user-friendly web page
-    client.println("<!DOCTYPE html><html>");
-    client.println("<head>");
-    client.println("<title>ESP32 Weather Station</title>");
-    client.println("<meta name='viewport' content='width=device-width, initial-scale=1'>");
-    client.println("<style>");
-    client.println("body { font-family: Arial, sans-serif; margin: 20px; text-align: center; }");
-    client.println(".container { max-width: 400px; margin: 0 auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; }");
-    client.println(".reading { font-size: 24px; margin: 10px 0; }");
-    client.println("</style>");
-    client.println("</head>");
-    
-    client.println("<body>");
-    client.println("<div class='container'>");
-    client.println("<h2>ESP32 Weather Station</h2>");
-    
-    client.println("<div class='reading'>");
-    client.print("Temperature: <strong>");
+    client.print("{\"temp\":");
     client.print(temperature, 1);
-    client.println(" &deg;C</strong></div>");
-    
-    client.println("<div class='reading'>");
-    client.print("Humidity: <strong>");
+    client.print(",\"hum\":");
     client.print(humidity, 1);
-    client.println(" %</strong></div>");
-    
-    client.println("<p><small>Last update: " + String(millis() / 1000) + " seconds ago</small></p>");
-    client.println("<p><small>Auto-refresh every 30 seconds</small></p>");
-    client.println("<script>setTimeout(function(){ location.reload(); }, 30000);</script>");
-    client.println("</div></body></html>");
-
+    client.println("}");
     client.stop();
-    Serial.println("Client disconnected");
+    return;
   }
+
+  // ✅ HTML web page
+  client.println("HTTP/1.1 200 OK");
+  client.println("Content-Type: text/html");
+  client.println("Connection: close");
+  client.println();
+
+  client.println("<!DOCTYPE html><html><head><meta charset='UTF-8'>");
+  client.println("<title>ESP32 Weather Station</title>");
+  client.println("<meta name='viewport' content='width=device-width, initial-scale=1'>");
+
+  // CSS
+  client.println("<style>");
+  client.println("body{text-align:center;font-family:sans-serif; transition:background-color 1s ease;}");
+  client.println(".reading{font-size:26px; margin:10px;}");
+  client.println(".status{font-weight:bold;}");
+  client.println("</style>");
+
+  // JavaScript AJAX
+  client.println("<script>");
+  client.println("function updateData() {");
+  client.println("  fetch('/data').then(res => res.json()).then(data => {");
+  client.println("    document.getElementById('temp').innerText = data.temp.toFixed(1) + ' °C';");
+  client.println("    document.getElementById('hum').innerText = data.hum.toFixed(1) + ' %';");
+
+  client.println("    if (data.temp > 28) {");
+  client.println("      document.body.style.backgroundColor = '#ffcccc';");
+  client.println("      document.getElementById('alert').style.display = 'block';");
+  client.println("    } else {");
+  client.println("      document.body.style.backgroundColor = '#f0f0f0';");
+  client.println("      document.getElementById('alert').style.display = 'none';");
+  client.println("    }");
+  client.println("  });");
+  client.println("}");
+  client.println("setInterval(updateData, 5000);");
+  client.println("window.onload = updateData;");
+  client.println("</script>");
+
+  client.println("</head><body>");
+  client.println("<h2>🌦 ESP32 Weather Station</h2>");
+  client.println("<div class='reading'>Temperature: <span id='temp'>--</span></div>");
+  client.println("<div class='reading'>Humidity: <span id='hum'>--</span></div>");
+  client.println("<div id='alert' class='status' style='color:red; display:none;'>⚠️ Warning: High Temperature!</div>");
+  client.println("</body></html>");
+
+  client.stop();
 }

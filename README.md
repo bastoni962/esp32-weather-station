@@ -1,12 +1,19 @@
 # ESP32 Wi-Fi weather station
 
-**University project · German Jordanian University · May 2025**
+**University project · German Jordanian University · May – Aug 2025**
 
 An ESP32 that measures **temperature and humidity** with a DHT22 sensor, shows them on a **16×2 I2C LCD**, and
-serves them as a small **web dashboard** over Wi-Fi, so the room can be checked from any phone or laptop on the
-same network. Between readings it goes into **light sleep** to save power.
+serves a **live web dashboard** over Wi-Fi, so the room can be watched from any phone or laptop on the same
+network.
 
 Project page: **[laithbastoni.com/projects/esp32-sensor-network](https://www.laithbastoni.com/projects/esp32-sensor-network/)**
+
+The repository holds two versions of the firmware, both original:
+
+| Version | Folder | What it adds |
+|---|---|---|
+| **v2 (Aug 2025, current)** | [`firmware/esp32_weather_station`](firmware/esp32_weather_station/esp32_weather_station.ino) | always-on server, JSON endpoint `/data`, dashboard that updates itself every 5 s without reloading, red high-temperature warning above 28 °C, Serial Plotter output |
+| v1 (May 2025) | [`firmware/esp32_weather_station_v1`](firmware/esp32_weather_station_v1/esp32_weather_station_v1.ino) | first version: static HTML page with 30 s page reload, light sleep between readings to save power |
 
 ---
 
@@ -22,15 +29,19 @@ Project page: **[laithbastoni.com/projects/esp32-sensor-network](https://www.lai
 
 ## What it does
 
-* Reads temperature (°C) and relative humidity (%) from a DHT22 on GPIO 4.
-* Shows both values on a 16×2 LCD (`T:23.4°C` / `H:41.2%`). If no LCD is found, it keeps running without one.
-* Scans the I2C bus at start-up and finds the LCD at `0x27` or `0x3F` by itself.
-* Connects to Wi-Fi and runs an HTTP server on port 80. Opening the board's IP address in a browser shows a
-  mobile-friendly page with the latest reading that refreshes itself every 30 seconds.
-* Throws away failed sensor reads (`NaN`) instead of showing or serving them.
-* Saves power: after each serving window it switches off the LCD backlight and Wi-Fi, sleeps 10 s in light
-  sleep, then wakes up, reconnects and measures again.
-* Logs every step to the serial monitor (115200 baud): I2C scan, Wi-Fi status and IP, readings, sleep/wake.
+**v2 (current)**
+
+* Reads temperature (°C) and relative humidity (%) from a DHT22 on GPIO 4 every 5 seconds, without blocking the web server.
+* Shows both values on a 16×2 LCD (`T:23.4°C` / `H:41.2%`); finds the LCD at I2C address `0x27` or `0x3F` by itself and keeps running without one.
+* Runs an HTTP server on port 80 with two routes:
+  * `GET /data` returns the latest reading as JSON, e.g. `{"temp":23.4,"hum":41.2}`.
+  * any other path returns the dashboard page. Its JavaScript calls `/data` every 5 s and updates the numbers in place (AJAX, no page reload).
+* Turns the page background red and shows **"Warning: High Temperature!"** above 28 °C.
+* Ignores failed sensor reads (`NaN`) and keeps the last good values.
+* Prints each reading to the serial monitor and in `Temperature:… Humidity:…` format for the Arduino **Serial Plotter**.
+
+**v1 (May 2025)** served a static page that reloaded every 30 s, and put the ESP32 into 10 s light sleep between
+readings (LCD backlight and Wi-Fi off) to save power.
 
 ## Hardware
 
@@ -52,34 +63,46 @@ Pin assignment and a wiring sketch: **[docs/wiring.md](docs/wiring.md)**
 
 ## How the firmware works
 
+v2 (current):
+
 ```mermaid
 flowchart TD
     A[Power on] --> B[Serial 115200, I2C on GPIO 23/22 at 100 kHz]
     B --> C{I2C scan finds LCD<br/>at 0x27 or 0x3F?}
-    C -- yes --> D[Init LCD, test message]
+    C -- yes --> D[Init LCD, show 'LCD Ready']
     C -- no --> E[Run without display]
-    D --> F[Start DHT22, connect Wi-Fi<br/>up to 30 tries]
+    D --> F[Start DHT22, connect Wi-Fi, up to 20 tries]
     E --> F
-    F --> G[Start web server on port 80]
-    G --> H[Read temperature + humidity]
-    H --> I{Valid reading?}
-    I -- no --> J[Show 'Sensor Error', wait 2 s] --> H
-    I -- yes --> K[Print to serial and LCD]
-    K --> L[Serve web clients for 5 s]
-    L --> M[Backlight off, Wi-Fi off]
-    M --> N[Light sleep 10 s]
-    N --> O[Wake: backlight on, Wi-Fi on,<br/>reconnect if needed]
-    O --> H
+    F --> G[Show IP on serial + LCD, start web server]
+    G --> H{5 s since last reading?}
+    H -- yes --> I[Read DHT22; if valid: store, update LCD, serial, plotter]
+    H -- no --> J
+    I --> J{Client connected?}
+    J -- "GET /data" --> K[Send JSON with latest values]
+    J -- other path --> L[Send dashboard page]
+    J -- none --> H
+    K --> H
+    L --> H
+```
+
+```
+ Browser                         ESP32
+   │  GET /                        │
+   │ ─────────────────────────────►│  dashboard HTML + JavaScript
+   │◄───────────────────────────── │
+   │  every 5 s: GET /data         │
+   │ ─────────────────────────────►│  {"temp":23.4,"hum":41.2}
+   │◄───────────────────────────── │
+   │  update numbers, red if > 28 °C
 ```
 
 Main parts of [`esp32_weather_station.ino`](firmware/esp32_weather_station/esp32_weather_station.ino):
 
 | Function | Job |
 |---|---|
-| `setup()` | serial, I2C bus scan and LCD detection, LCD self-test, DHT start, Wi-Fi, web server |
-| `connectWiFi()` | station mode, up to 30 connection attempts, prints the IP on serial and LCD |
-| `loop()` | read and validate the sensor, update LCD, serve clients for `SERVER_TIMEOUT` (5 s), light sleep for `SLEEP_DURATION` (10 s), wake and reconnect |
-| `serveWebClients()` | answers an HTTP request with an HTML page showing the latest reading, auto-refresh every 30 s |
+| `setup()` | serial, I2C scan and LCD detection, DHT start, Wi-Fi (20 tries), web server |
+| `loop()` | non-blocking 5 s sensor timer (`millis()`), LCD + serial + plotter output, then `serveWebClients()` on every pass |
+| `serveWebClients()` | routes `GET /data` to a JSON reply, everything else to the dashboard page with the AJAX script and the 28 °C alert |
 
 ## Setup
 
@@ -88,45 +111,46 @@ Main parts of [`esp32_weather_station.ino`](firmware/esp32_weather_station/esp32
    * **DHT sensor library** by Adafruit (and its dependency **Adafruit Unified Sensor**)
    * **LiquidCrystal I2C** (the one providing `LiquidCrystal_I2C lcd(addr, 16, 2)` with `init()` / `backlight()`)
 3. Wire the parts as in [docs/wiring.md](docs/wiring.md).
-4. In `firmware/esp32_weather_station/`, copy `secrets.example.h` to `secrets.h` and enter your Wi-Fi name and password.
-5. Open `esp32_weather_station.ino`, select your board (e.g. *ESP32 Dev Module*) and port, and upload.
+4. In the sketch folder, copy `secrets.example.h` to `secrets.h` and enter your Wi-Fi name and password.
+5. Open `esp32_weather_station.ino` (or the v1 sketch), select your board (e.g. *ESP32 Dev Module*) and port, and upload.
 6. Open the serial monitor at 115200 baud. Note the IP address it prints (also shown on the LCD).
-7. Open `http://<that-ip>/` in a browser on the same network.
+7. Open `http://<that-ip>/` in a browser on the same network. The raw values are at `http://<that-ip>/data`.
 
 ## Repository structure
 
 ```
 esp32-weather-station/
 ├── firmware/
-│   └── esp32_weather_station/
-│       ├── esp32_weather_station.ino   # the firmware
-│       └── secrets.example.h           # Wi-Fi credentials template (copy to secrets.h)
+│   ├── esp32_weather_station/            # v2, Aug 2025 (current): live AJAX dashboard + JSON endpoint
+│   │   ├── esp32_weather_station.ino
+│   │   └── secrets.example.h             # Wi-Fi credentials template (copy to secrets.h)
+│   └── esp32_weather_station_v1/         # v1, May 2025: static page + light sleep
+│       ├── esp32_weather_station_v1.ino
+│       └── secrets.example.h
 ├── docs/
-│   └── wiring.md                       # pin table and wiring sketch
+│   └── wiring.md                         # pin table and wiring sketch
 ├── LICENSE
 └── README.md
 ```
 
-The firmware is the original sketch from May 2025. The only change for publishing: the Wi-Fi name and password
-moved out of the code into `secrets.h`, which git ignores.
+Both sketches are the original code. The only change for publishing: the Wi-Fi name and password moved out of
+the code into `secrets.h`, which git ignores. (Arduino needs each sketch in a folder with the same name, so v1
+was renamed `esp32_weather_station_v1.ino`.)
 
 ## Design notes and known limitations
 
-Things I would change in a next version, written down so the trade-offs are clear:
+Written down so the trade-offs are clear:
 
-* **Web page only reachable 5 s per cycle.** Wi-Fi is switched off during the 10 s light sleep, so a browser
-  request can time out if it arrives while the board sleeps. A fix: keep Wi-Fi in modem-sleep instead, or push
-  readings to a server (e.g. over MQTT) instead of serving them.
-* **"Last update" is the uptime.** The page prints `millis()/1000`, i.e. seconds since boot, not the age of the
-  reading.
-* **LCD reset uses a fixed address.** The reset write goes to `0x27` even when the scan found the display at
-  `0x3F`.
-* **Wi-Fi reconnect after sleep** restarts the radio with `esp_wifi_start()`; on some networks a full
-  `WiFi.begin()` is more reliable.
+* **v1 → v2:** v1 switched Wi-Fi off during its 10 s light sleep, so the page was only reachable about 5 s per
+  cycle. v2 keeps the server always on and moves the sensor timing to a non-blocking `millis()` timer, so the
+  dashboard is always reachable and updates live. The price is higher power use, fine for USB power.
+* **No history yet.** The dashboard shows the latest value only; nothing is stored.
+* **Before the first valid reading** the dashboard shows 0.0 °C / 0.0 %, the start values of the variables.
+* **One client at a time.** The simple `WiFiServer` loop answers one request per pass, which is enough for a few viewers.
 
 ## Next steps
 
-* Publish readings over MQTT to a dashboard that keeps history (temperature and humidity over time).
+* Publish readings over MQTT and store them, so the dashboard can show temperature and humidity over time.
 * A wired **RS485** bus for measuring points the Wi-Fi does not reach: differential signalling over one twisted
   pair, several nodes, 120 Ω termination at both ends.
 * Battery power with deep sleep for a longer runtime.

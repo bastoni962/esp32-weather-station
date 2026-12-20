@@ -1,6 +1,6 @@
 # Wiring
 
-All pin numbers come straight from the firmware (`esp32_weather_station.ino`).
+All pin numbers come straight from the firmware (same in v1 and v2).
 
 | Part | Part pin | ESP32 DevKit pin | Note |
 |---|---|---|---|
