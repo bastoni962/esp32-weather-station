@@ -1,0 +1,14 @@
+# Wi-Fi credentials
+secrets.h
+
+# Arduino / PlatformIO build output
+build/
+.pio/
+*.bin
+*.elf
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
