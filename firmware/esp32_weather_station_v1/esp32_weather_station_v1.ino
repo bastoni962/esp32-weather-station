@@ -14,6 +14,10 @@ LiquidCrystal_I2C lcd(0x27, 16, 2);  // First try with 0x27 address
 #define DHTTYPE DHT22
 DHT dht(DHTPIN, DHTTYPE);
 
+// Forward declarations (the Arduino IDE adds these automatically; PlatformIO and plain C++ need them)
+void connectWiFi();
+void serveWebClients(float temperature, float humidity);
+
 // ===== Wi-Fi Setup =====
 // Credentials live in secrets.h (not committed). Copy secrets.example.h to secrets.h and fill it in.
 #include "secrets.h"

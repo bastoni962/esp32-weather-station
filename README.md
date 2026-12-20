@@ -2,6 +2,8 @@
 
 **University project · German Jordanian University · May – Aug 2025**
 
+[![Compile firmware](https://github.com/bastoni962/esp32-weather-station/actions/workflows/compile.yml/badge.svg)](https://github.com/bastoni962/esp32-weather-station/actions/workflows/compile.yml)
+
 An ESP32 that measures **temperature and humidity** with a DHT22 sensor, shows them on a **16×2 I2C LCD**, and
 serves a **live web dashboard** over Wi-Fi, so the room can be watched from any phone or laptop on the same
 network.
@@ -107,14 +109,18 @@ Main parts of [`esp32_weather_station.ino`](firmware/esp32_weather_station/esp32
 ## Setup
 
 1. Install the [Arduino IDE](https://www.arduino.cc/en/software) and the **esp32 by Espressif Systems** board package (Boards Manager).
-2. Install these libraries (Library Manager):
-   * **DHT sensor library** by Adafruit (and its dependency **Adafruit Unified Sensor**)
-   * **LiquidCrystal I2C** (the one providing `LiquidCrystal_I2C lcd(addr, 16, 2)` with `init()` / `backlight()`)
+2. Install these libraries (Library Manager). The versions are the ones the project was built with:
+   * **DHT sensor library** by Adafruit, 1.4.6
+   * **Adafruit Unified Sensor**, 1.1.15 (dependency of the DHT library)
+   * **LiquidCrystal I2C** by Frank de Brabander, 1.1.2
 3. Wire the parts as in [docs/wiring.md](docs/wiring.md).
 4. In the sketch folder, copy `secrets.example.h` to `secrets.h` and enter your Wi-Fi name and password.
 5. Open `esp32_weather_station.ino` (or the v1 sketch), select your board (e.g. *ESP32 Dev Module*) and port, and upload.
 6. Open the serial monitor at 115200 baud. Note the IP address it prints (also shown on the LCD).
 7. Open `http://<that-ip>/` in a browser on the same network. The raw values are at `http://<that-ip>/data`.
+
+**Build check:** both sketches compile for the ESP32 Dev Module (esp32 core 2.0.9, about 56 % of flash and 13 % of RAM).
+Every push is compiled again by GitHub Actions (badge at the top).
 
 ## Repository structure
 
@@ -134,7 +140,8 @@ esp32-weather-station/
 ```
 
 Both sketches are the original code. The only change for publishing: the Wi-Fi name and password moved out of
-the code into `secrets.h`, which git ignores. (Arduino needs each sketch in a folder with the same name, so v1
+the code into `secrets.h`, which git ignores, and two forward declarations were added at the top so the code
+also compiles outside the Arduino IDE (e.g. PlatformIO). (Arduino needs each sketch in a folder with the same name, so v1
 was renamed `esp32_weather_station_v1.ino`.)
 
 ## Design notes and known limitations
